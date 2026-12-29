@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ワイドレンジ環状コードパッド</title>
+<style>
+  body { font-family: sans-serif; background: #1a1a2e; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; user-select: none; }
+  .bar { display: flex; gap: 10px; margin-bottom: 10px; background: #16213e; padding: 8px 16px; border-radius: 20px; font-size: 0.85rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+  select { background: #0f3460; color: #fff; border: 1px solid #457b9d; border-radius: 8px; padding: 3px 8px; }
+  label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  svg { width: 95vw; max-width: 520px; height: auto; }
+  .sec { stroke: #1a1a2e; stroke-width: 2; cursor: pointer; transition: 0.1s; transform-origin: 250px 250px; }
+  .r-ext { fill: #0a2540; } .r-maj { fill: #0f3460; } .r-min { fill: #16213e; } .r-m7 { fill: #111b33; } .r-cen { fill: #2b2d42; }
+  .dia.r-ext { fill: #163d6b; } .dia.r-maj { fill: #1d4e89; } .dia.r-min { fill: #224870; } .dia.r-m7 { fill: #1b3858; }
+  .ton { stroke: #4cc9f0; stroke-width: 2; }
+  .play { fill: #e94560 !important; transform: scale(1.02); }
+  text { pointer-events: none; text-anchor: middle; dominant-baseline: central; }
+  .t-main { fill: #fff; font-size: 13px; font-weight: bold; }
+  .t-sub  { fill: #a8dadc; font-size: 9.5px; font-weight: bold; }
+  .t-deg  { fill: #ffd166; font-size: 9px; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <label>キー: <select id="keySel"></select></label>
+  <label>上物音色: <select id="wave">
+    <option value="triangle">やわらか (Triangle)</option>
+    <option value="sine">エレピ/オルガン風 (Sine)</option>
+    <option value="sawtooth">シンセパッド風 (Saw)</option>
+  </select></label>
+  <label><input type="checkbox" id="bassOn" checked> 重厚ベース</label>
+  <label><input type="checkbox" id="wideOn" checked> ワイド広がり</label>
+</div>
+
+<svg id="wheel" viewBox="0 0 500 500"></svg>
+
+<script>
+let ctx;
+const outR = [['C',60],['G',67],['D',62],['A',69],['E',64],['B',71],['F♯',66],['D♭',61],['A♭',68],['E♭',63],['B♭',70],['F',65]];
+const inR  = [['A',57],['E',64],['B',59],['F♯',66],['C♯',61],['G♯',68],['D♯',63],['B♭',58],['F',65],['C',60],['G',67],['D',62]];
+const semiNames = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+const keySel = document.getElementById('keySel');
+outR.forEach((v, i) => keySel.add(new Option(v[0] + ' メジャー', i)));
+
+const m2f = m => 440 * Math.pow(2, (m - 69) / 12);
+
+function play(notes, el) {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') ctx.resume();
+  const t = ctx.currentTime, dur = 1.6;
+  const w = document.getElementById('wave').value;
+  const isBass = document.getElementById('bassOn').checked;
+  const isWide = document.getElementById('wideOn').checked;
+
+  if (isBass) {
+    const bassMidi = 36 + (notes[0] % 12);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass'; filter.frequency.value = 260;
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.001, t);
+    bg.gain.linearRampToValueAtTime(0.32, t + 0.02);
+    bg.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    ['sine', 'triangle'].forEach((type, idx) => {
+      const o = ctx.createOscillator();
+      o.type = type; o.frequency.value = m2f(bassMidi + (idx ? 12 : 0));
+      o.connect(filter); o.start(t); o.stop(t + dur);
+    });
+    filter.connect(bg); bg.connect(ctx.destination);
+  }
+
+  const base = 60 + (notes[0] % 12);
+  const intervals = notes.map(n => n - notes[0]);
+  const voiced = isWide
+    ? intervals.map((iv, i) => base + (i === 1 ? iv + 12 : iv))
+    : intervals.map(iv => base + iv);
+
+  voiced.forEach((m, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = w; o.frequency.value = m2f(m);
+    if (isWide) o.detune.value = (i % 2 === 0 ? -5 : 5);
+    const peak = (w === 'sawtooth' ? 0.22 : 0.38) / voiced.length;
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    if (isWide && ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = ((i / Math.max(1, voiced.length - 1)) - 0.5) * 0.8;
+      o.connect(g); g.connect(pan); pan.connect(ctx.destination);
+    } else {
+      o.connect(g); g.connect(ctx.destination);
+    }
+    o.start(t); o.stop(t + dur);
+  });
+
+  el.classList.add('play'); setTimeout(() => el.classList.remove('play'), 180);
+}
+
+function addPad(svg, r1, r2, deg1, deg2, label, sub, notes, cls) {
+  const ns = svg.namespaceURI, a1 = deg1 * Math.PI / 180, a2 = deg2 * Math.PI / 180, am = (a1 + a2) / 2;
+  const p = (r, a) => `${250 + r * Math.cos(a)} ${250 + r * Math.sin(a)}`;
+  const path = document.createElementNS(ns, 'path');
+  const d = r1 === 0
+    ? `M 250 250 L ${p(r2,a1)} A ${r2} ${r2} 0 0 1 ${p(r2,a2)} Z`
+    : `M ${p(r2,a1)} A ${r2} ${r2} 0 0 1 ${p(r2,a2)} L ${p(r1,a2)} A ${r1} ${r1} 0 0 0 ${p(r1,a1)} Z`;
+  path.setAttribute('d', d);
+  path.setAttribute('class', 'sec ' + cls);
+  path.onpointerdown = () => play(notes, path);
+  svg.appendChild(path);
+
+  const rm = r1 === 0 ? r2 * 0.6 : (r1 + r2) / 2;
+  const tx = 250 + rm * Math.cos(am), ty = 250 + rm * Math.sin(am);
+  const t = document.createElementNS(ns, 'text');
+  t.setAttribute('x', tx); t.setAttribute('y', sub ? ty - 5 : ty);
+  t.setAttribute('class', r1 >= 195 || r2 <= 95 ? 't-sub' : 't-main');
+  t.textContent = label; svg.appendChild(t);
+
+  if (sub) {
+    const ts = document.createElementNS(ns, 'text');
+    ts.setAttribute('x', tx); ts.setAttribute('y', ty + 7);
+    ts.setAttribute('class', 't-deg'); ts.textContent = sub; svg.appendChild(ts);
+  }
+}
+
+function draw() {
+  const svg = document.getElementById('wheel'), k = +keySel.value;
+  svg.innerHTML = '';
+  const mapOut = {0:'Ⅰ', 1:'Ⅴ', 11:'Ⅳ'}, mapIn = {0:'Ⅵm', 1:'Ⅲm', 11:'Ⅱm', 2:'Ⅶm♭5'};
+
+  for (let i = 0; i < 12; i++) {
+    const rel = (i - k + 12) % 12, start = -105 + i * 30, mid = start + 15, end = start + 30;
+    const [rO, mO] = outR[i], [rI, mI] = inR[i];
+    const degO = mapOut[rel] || '', degI = mapIn[rel] || '';
+    const dO = degO ? ' dia' : '', dI = degI ? ' dia' : '', ton = rel === 0 ? ' ton' : '';
+
+    addPad(svg, 198, 242, start, mid, rO + '7', '', [mO, mO+4, mO+7, mO+10], 'r-ext' + (rel === 1 ? ' dia' : ''));
+    addPad(svg, 198, 242, mid, end, rO + 'M7', '', [mO, mO+4, mO+7, mO+11], 'r-ext' + (rel === 0 || rel === 11 ? ' dia' : ''));
+    addPad(svg, 142, 196, start, end, rO, degO, [mO, mO+4, mO+7], 'r-maj' + dO + ton);
+    const isDim = rel === 2;
+    addPad(svg, 96, 140, start, end, rI + (isDim?'m♭5':'m'), degI, isDim ? [mI, mI+3, mI+6] : [mI, mI+3, mI+7], 'r-min' + dI);
+    addPad(svg, 56, 94, start, end, rI + (isDim?'m7♭5':'m7'), '', isDim ? [mI, mI+3, mI+6, mI+10] : [mI, mI+3, mI+7, mI+10], 'r-m7' + dI);
+  }
+
+  // 中央スペース：選択キーに連動する定番の sus4 / dim7（3分割）
+  const tonicMidi = outR[k][1];
+  const vDom = outR[(k + 1) % 12]; // Ⅴ
+  const s1 = (tonicMidi + 1) % 12;  // ♯Ⅰ
+  const s4 = (tonicMidi + 6) % 12;  // ♯Ⅳ
+
+  const centers = [
+    { label: vDom[0] + 'sus4', deg: 'Ⅴsus4', notes: [vDom[1], vDom[1]+5, vDom[1]+7] },
+    { label: semiNames[s1] + 'dim7', deg: '♯Ⅰdim7', notes: [60+s1, 63+s1, 66+s1, 69+s1] },
+    { label: semiNames[s4] + 'dim7', deg: '♯Ⅳdim7', notes: [60+s4, 63+s4, 66+s4, 69+s4] }
+  ];
+  centers.forEach((c, idx) => {
+    addPad(svg, 0, 52, -150 + idx * 120, -30 + idx * 120, c.label, c.deg, c.notes, 'r-cen');
+  });
+}
+keySel.onchange = draw; draw();
+</script>
+</body>
+</html>
